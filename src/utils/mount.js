@@ -312,15 +312,12 @@ class Mount {
    */
   async getMountPointDevice(path) {
     const mount = this;
-    const result = await mount.getMountDetails(path);
+    const result = await mount.getMountDetails(path, ["fsroot"]);
     if (result.fstype == "devtmpfs") {
-      // dev[/sdb]
-      let source = "/";
-      source += result.source;
-      source = source.replace("[", "");
-      source = source.replace("]", "");
-
-      return source.trim();
+      // bind mounted device node: the source is the name devtmpfs was mounted
+      // with on the host (dev, devtmpfs, udev, ...) and --nofsroot drops the
+      // [/sdb] suffix, so use the node path within devtmpfs instead
+      return `/dev${result.fsroot}`.trim();
     }
     return result.source.trim();
   }

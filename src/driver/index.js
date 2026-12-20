@@ -1737,8 +1737,12 @@ class CsiBaseDriver {
 
             break;
           case "block":
-            //result = await mount.deviceIsMountedAtPath(device, block_path);
-            result = await mount.deviceIsMountedAtPath("dev", block_path);
+            // the device node is bind mounted to block_path: compare devices,
+            // devtmpfs is not always named dev (devtmpfs, udev, ...)
+            result =
+              (await mount.pathIsMounted(block_path)) &&
+              (await mount.getMountPointDevice(block_path)) ==
+                (await filesystem.realpath(device));
             if (!result) {
               result = await filesystem.pathExists(staging_target_path);
               if (!result) {
@@ -3167,15 +3171,21 @@ class CsiBaseDriver {
               } else {
                 // if is mounted, ensure proper source
                 if (access_type == "block") {
-                  normalized_staging_device = "dev"; // special syntax for single file bind mounts
+                  // single file bind mounts of device nodes: compare the devices
+                  normalized_staging_device = await mount.getMountPointDevice(
+                    normalized_staging_path,
+                  );
+                  result =
+                    (await mount.getMountPointDevice(target_path)) ==
+                    normalized_staging_device;
                 } else {
                   normalized_staging_device =
                     await mount.getMountPointDevice(staging_target_path);
+                  result = await mount.deviceIsMountedAtPath(
+                    normalized_staging_device,
+                    target_path,
+                  );
                 }
-                result = await mount.deviceIsMountedAtPath(
-                  normalized_staging_device,
-                  target_path,
-                );
                 if (!result) {
                   throw new GrpcError(
                     grpc.status.FAILED_PRECONDITION,
@@ -3565,10 +3575,11 @@ class CsiBaseDriver {
 
     switch (driver.__getNodeOsDriver()) {
       case NODE_OS_DRIVER_POSIX:
-        if (
-          (await mount.isBindMountedBlockDevice(volume_path)) ||
-          (await mount.isBindMountedBlockDevice(block_path))
-        ) {
+        if (await mount.isBindMountedBlockDevice(volume_path)) {
+          // raw block volumes: k8s passes the publish path, which is the device node itself
+          device_path = volume_path;
+          access_type = "block";
+        } else if (await mount.isBindMountedBlockDevice(block_path)) {
           device_path = block_path;
           access_type = "block";
         } else {
@@ -3773,10 +3784,11 @@ class CsiBaseDriver {
 
     switch (driver.__getNodeOsDriver()) {
       case NODE_OS_DRIVER_POSIX:
-        if (
-          (await mount.isBindMountedBlockDevice(volume_path)) ||
-          (await mount.isBindMountedBlockDevice(block_path))
-        ) {
+        if (await mount.isBindMountedBlockDevice(volume_path)) {
+          // raw block volumes: k8s passes the publish path, which is the device node itself
+          access_type = "block";
+          device_path = volume_path;
+        } else if (await mount.isBindMountedBlockDevice(block_path)) {
           access_type = "block";
           device_path = block_path;
         } else {
