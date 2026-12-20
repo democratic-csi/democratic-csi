@@ -43,12 +43,42 @@ for (const devtmpfsName of ["dev", "devtmpfs", "udev"]) {
       const work = fs.mkdtempSync(path.join(os.tmpdir(), "dcsi-block-"));
       const cleanup = [];
       t.after(() => {
+        const errors = [];
+
         for (const fn of cleanup.reverse()) {
           try {
             fn();
-          } catch (err) {}
+          } catch (err) {
+            errors.push(err);
+          }
         }
-        fs.rmSync(work, { recursive: true, force: true });
+
+        if (errors.length) {
+          throw new AggregateError(errors, `cleanup failed in ${work}`);
+        }
+
+        // Only remove known test files after all mounts are gone.
+        for (const file of [
+          "publish/pod",
+          "publish/other-pod",
+          "staging/block_device",
+          "volume.img",
+          "other.img",
+        ]) {
+          const name = path.join(work, file);
+          if (fs.existsSync(name)) {
+            fs.unlinkSync(name);
+          }
+        }
+
+        for (const dir of ["publish", "staging", "devfs"]) {
+          const name = path.join(work, dir);
+          if (fs.existsSync(name)) {
+            fs.rmdirSync(name);
+          }
+        }
+
+        fs.rmdirSync(work);
       });
 
       const newLoopDevice = (name) => {
