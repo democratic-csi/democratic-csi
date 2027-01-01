@@ -262,12 +262,13 @@ class Client extends EventEmitter {
   }
 
   async waitauthenticated(timeout = 3 * 1000) {
-    let timeoutId;
-    return new Promise((resolve, reject) => {
-      if (this.authenticated) {
-        resolve();
-      }
+    if (this.authenticated) {
+      return;
+    }
 
+    let timeoutId;
+    let intervalId;
+    return new Promise((resolve, reject) => {
       if (timeout) {
         timeoutId = setTimeout(() => {
           reject(
@@ -278,11 +279,14 @@ class Client extends EventEmitter {
         }, timeout);
       }
 
-      setInterval(() => {
+      intervalId = setInterval(() => {
         if (this.authenticated) {
           resolve();
         }
       }, 100);
+    }).finally(() => {
+      clearTimeout(timeoutId);
+      clearInterval(intervalId);
     });
   }
 
