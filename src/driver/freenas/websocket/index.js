@@ -298,8 +298,9 @@ class Client extends EventEmitter {
   }
 
   async call(method, params = [], options = {}) {
-    const controller = new AbortController();
     let timeoutId;
+    let jobListener;
+    let messageListener;
     let timeout = options.timeout;
     let is_job_method = false;
     let wait_for_job = true;
@@ -335,56 +336,53 @@ class Client extends EventEmitter {
       }
 
       if (is_job_method && wait_for_job) {
-        this.on(
-          "event:core.get_jobs:changed",
-          (event) => {
-            if (event.id == job_id) {
-              switch (event.fields.state) {
-                case "FAILED":
-                  reject(new TrueNASError(event.fields.error));
-                  break;
-                case "SUCCESS":
-                case "ABORTED":
-                  resolve(event.fields.result);
-                  break;
-                case "WAITING":
-                case "RUNNING":
-                default:
-                  // ignore
-                  break;
-              }
-            }
-          },
-          {
-            signal: controller.signal,
-          },
-        );
-      }
-
-      this.wss.addEventListener(
-        "message",
-        (msg) => {
-          const data = JSON.parse(msg.data);
-          if (data.id == uuid) {
-            if (data.error) {
-              reject(new TrueNASError(data.error.data));
-            } else {
-              if (is_job_method && wait_for_job) {
-                job_id = data.result;
-              } else {
-                resolve(data.result);
-              }
+        jobListener = (event) => {
+          if (event.id == job_id) {
+            switch (event.fields.state) {
+              case "FAILED":
+                reject(new TrueNASError(event.fields.error));
+                break;
+              case "SUCCESS":
+              case "ABORTED":
+                resolve(event.fields.result);
+                break;
+              case "WAITING":
+              case "RUNNING":
+              default:
+                // ignore
+                break;
             }
           }
-        },
-        {
-          signal: controller.signal,
-        },
-      );
+        };
+        this.on("event:core.get_jobs:changed", jobListener);
+      }
+
+      messageListener = (msg) => {
+        const data = JSON.parse(msg.data);
+        if (data.id == uuid) {
+          if (data.error) {
+            reject(new TrueNASError(data.error.data));
+          } else {
+            if (is_job_method && wait_for_job) {
+              job_id = data.result;
+            } else {
+              resolve(data.result);
+            }
+          }
+        }
+      };
+      this.wss.addEventListener("message", messageListener);
 
       this.wss.send(JSON.stringify(req));
     }).finally(() => {
-      controller.abort();
+      // neither EventEmitter nor ReconnectingWebSocket support the `signal`
+      // option, so the listeners must be removed explicitly
+      if (jobListener) {
+        this.off("event:core.get_jobs:changed", jobListener);
+      }
+      if (messageListener) {
+        this.wss.removeEventListener("message", messageListener);
+      }
       clearTimeout(timeoutId);
     });
   }
